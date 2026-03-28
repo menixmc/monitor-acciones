@@ -1,62 +1,85 @@
 import yfinance as yf
 import requests
 import time
+from datetime import datetime
 
 # ── Configuración ──────────────────────────────────────────
-TOKEN    = "8710701648:AAGbJmnpjkljoSgEYWOBIrvyky9OOPjQGsw"
-CHAT_ID  = "1008711489"
+TOKEN   = "8710701648:AAGbJmnpjkljoSgEYWOBIrvyky9OOPjQGsw"
+CHAT_ID = "1008711489"
 
-# Acciones a monitorear con sus umbrales
-# "ticker": { "nombre", "alerta_baja", "alerta_alta" }
+# Porcentaje de variación para disparar alerta
+ALERTA_BAJA  = -3.0  # avisa si baja más del 3%
+ALERTA_ALTA  =  3.0  # avisa si sube más del 3%
+
+INTERVALO_MINUTOS = 30
+
 ACCIONES = {
-    "EC": {
-        "nombre": "Ecopetrol",
-        "alerta_baja": 10.0,   # te avisa si baja de este precio
-        "alerta_alta": 13.0    # te avisa si sube de este precio
-    },
-    "NUTRESA.CL": {
-        "nombre": "Nutresa",
-        "alerta_baja": 15.0,
-        "alerta_alta": 20.0
-    },
+    "EC":           "Ecopetrol",
+    "ISA.CL":       "ISA",
+    "NUTRESA.CL":   "Nutresa",
+    "CIB":          "Bancolombia",
+    "GRUPOSURA.CL": "Grupo Sura",
+    "CELSIA.CL":    "Celsia",
+    "TERPEL.CL":    "Terpel",
+    "COP=X":        "Dólar (USD/COP)",
 }
-
-INTERVALO_MINUTOS = 30  # cada cuántos minutos consulta
 # ───────────────────────────────────────────────────────────
 
 def enviar_telegram(mensaje):
     url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     requests.post(url, data={"chat_id": CHAT_ID, "text": mensaje, "parse_mode": "HTML"})
 
-def verificar_acciones():
-    for ticker, config in ACCIONES.items():
+def obtener_precio(ticker):
+    datos = yf.Ticker(ticker)
+    info  = datos.fast_info
+    precio_actual    = info["last_price"]
+    precio_anterior  = info["previous_close"]
+    variacion        = ((precio_actual - precio_anterior) / precio_anterior) * 100
+    return precio_actual, precio_anterior, variacion
+
+def resumen_precios():
+    mensaje = f"📊 <b>Resumen de precios</b>\n🕐 {datetime.now().strftime('%d/%m/%Y %H:%M')}\n\n"
+    for ticker, nombre in ACCIONES.items():
         try:
-            datos = yf.Ticker(ticker)
-            precio = datos.fast_info["last_price"]
-            nombre = config["nombre"]
+            precio, _, variacion = obtener_precio(ticker)
+            emoji = "📈" if variacion >= 0 else "📉"
+            mensaje += f"{emoji} <b>{nombre}</b>: {precio:,.2f} ({variacion:+.2f}%)\n"
+        except:
+            mensaje += f"⚠️ <b>{nombre}</b>: sin datos\n"
+    enviar_telegram(mensaje)
 
-            print(f"{nombre} ({ticker}): ${precio:.2f}")
+def verificar_alertas():
+    for ticker, nombre in ACCIONES.items():
+        try:
+            precio, precio_anterior, variacion = obtener_precio(ticker)
 
-            if precio <= config["alerta_baja"]:
+            if variacion <= ALERTA_BAJA:
                 enviar_telegram(
-                    f"📉 <b>{nombre} ({ticker})</b>\n"
-                    f"Precio: <b>${precio:.2f}</b>\n"
-                    f"⬇️ Bajó del umbral (${config['alerta_baja']}) — posible momento de compra"
+                    f"🔴 <b>ALERTA BAJA — {nombre}</b>\n"
+                    f"Precio actual: <b>{precio:,.2f}</b>\n"
+                    f"Precio anterior: {precio_anterior:,.2f}\n"
+                    f"Variación: <b>{variacion:+.2f}%</b>\n"
+                    f"⬇️ Posible momento de compra"
                 )
-            elif precio >= config["alerta_alta"]:
+            elif variacion >= ALERTA_ALTA:
                 enviar_telegram(
-                    f"📈 <b>{nombre} ({ticker})</b>\n"
-                    f"Precio: <b>${precio:.2f}</b>\n"
-                    f"⬆️ Subió del umbral (${config['alerta_alta']})"
+                    f"🟢 <b>ALERTA ALTA — {nombre}</b>\n"
+                    f"Precio actual: <b>{precio:,.2f}</b>\n"
+                    f"Precio anterior: {precio_anterior:,.2f}\n"
+                    f"Variación: <b>{variacion:+.2f}%</b>\n"
+                    f"⬆️ Posible momento de venta"
                 )
-
         except Exception as e:
             print(f"Error con {ticker}: {e}")
 
-print("🤖 Monitor de acciones iniciado...")
-enviar_telegram("🤖 <b>Monitor de acciones iniciado</b>\nTe notificaré cuando haya movimientos importantes.")
+# ── Inicio ─────────────────────────────────────────────────
+print("🤖 Monitor iniciado...")
+enviar_telegram("🤖 <b>Monitor de acciones iniciado</b>\nVerificando cada 30 minutos.\nUmbral de alerta: ±3%")
+
+resumen_precios()  # resumen inmediato al arrancar
 
 while True:
-    verificar_acciones()
-    print(f"Esperando {INTERVALO_MINUTOS} minutos...\n")
+    print(f"[{datetime.now().strftime('%H:%M')}] Verificando alertas...")
+    verificar_alertas()
     time.sleep(INTERVALO_MINUTOS * 60)
+    resumen_precios()  # resumen cada 30 minutos
