@@ -1,0 +1,1 @@
+worker: python monitor_acciones.py
